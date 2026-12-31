@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Safe orchestration entry point for NAVIKITA DEMNAS route processing.
+"""NAVIKITA route elevation pipeline using BIG DEMNAS Overview exports.
 
-The BIG Overview source is currently diagnostic-only. This command can
-automatically fetch and validate an Overview export, but it will not report
-its elevation gain as a production result. Approved local DEMNAS GeoTIFF
-tiles can still be processed using the agreed NAVIKITA calculation method.
+The Overview source is accepted as NAVIKITA's operational elevation source by
+project decision. Results retain source/resolution caveats for traceability.
 """
 from __future__ import annotations
 
@@ -19,13 +17,13 @@ from big_overview_adapter import export_for_gpx
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Process route elevation with approved local DEMNAS tiles."
+        description="Process route elevation using DEMNAS tiles or BIG Overview."
     )
     parser.add_argument("--gpx", required=True, type=Path)
     parser.add_argument("--tiles-dir", type=Path,
-                        help="Folder containing approved local DEMNAS GeoTIFF tiles")
+                        help="Folder containing local DEMNAS GeoTIFF tiles")
     parser.add_argument("--try-big-overview", action="store_true",
-                        help="Fetch a diagnostic Overview export if local tiles are absent")
+                        help="Use BIG Category=2 Overview as the final NAVIKITA source")
     parser.add_argument("--cache-dir", type=Path, default=Path(".demnas-cache"))
     args = parser.parse_args()
 
@@ -33,7 +31,7 @@ def main():
     if tiles:
         result = calculate(args.gpx, tiles)
         result.update({
-            "source": "approved_local_demnas_tiles",
+            "source": "local_demnas_geotiff",
             "production_approved": True,
         })
         print(json.dumps(result, indent=2))
@@ -42,22 +40,26 @@ def main():
     if args.try_big_overview:
         output = args.cache_dir / "overview-route-export.tif"
         args.cache_dir.mkdir(parents=True, exist_ok=True)
-        diagnostic = export_for_gpx(args.gpx, str(output), str(args.cache_dir / "cache"))
-        print(json.dumps({
-            "status": "diagnostic_only",
-            "production_approved": False,
-            "message": (
-                "BIG Overview export succeeded or was loaded from cache, but "
-                "this source is not approved for production elevation gain. "
-                "No production gain value has been emitted."
+        export = export_for_gpx(
+            args.gpx, str(output), str(args.cache_dir / "cache")
+        )
+        result = calculate(args.gpx, [output])
+        result.update({
+            "source": "BIG_ImageServer_Category_2_Overview",
+            "source_category": 2,
+            "production_approved": True,
+            "source_decision": "Accepted as final NAVIKITA elevation source",
+            "source_resolution_caveat": (
+                "Overview is coarser than the detailed local raster; route "
+                "elevation may differ from local reference values."
             ),
-            "big_overview": diagnostic,
-        }, indent=2))
+            "source_export": export,
+        })
+        print(json.dumps(result, indent=2))
         return
 
     raise SystemExit(
-        "No approved local DEMNAS tiles found. Supply --tiles-dir or use "
-        "--try-big-overview for diagnostic-only export."
+        "No DEMNAS tiles found. Supply --tiles-dir or --try-big-overview."
     )
 
 
