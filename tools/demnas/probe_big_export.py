@@ -89,9 +89,16 @@ def main():
     if width > 15000 or height > 4100:
         raise RuntimeError(f"Requested image exceeds BIG limits: {width}x{height}")
 
+    mosaic_rule = {
+        "mosaicMethod": "esriMosaicLockRaster",
+        "lockRasterIds": [
+            feature["attributes"]["OBJECTID"] for feature in features
+        ],
+    }
     exported = request_json(
         f"{SERVICE}/exportImage",
         {
+            "mosaicRule": json.dumps(mosaic_rule, separators=(",", ":")),
             "bbox": f"{xmin},{ymin},{xmax},{ymax}",
             "bboxSR": "4326",
             "imageSR": "4326",
