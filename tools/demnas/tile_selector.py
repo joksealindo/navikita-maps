@@ -1,9 +1,9 @@
 """Select and sample local DEMNAS GeoTIFF tiles for a route.
 
-Tiles are discovered from a directory. Each sample is assigned to the first
-sorted tile that contains it and returns a finite, non-NoData value. Uncovered
-samples remain NaN; callers must not bridge those gaps when calculating gain.
-This module does not download data or change catalog files.
+Tiles are discovered from a directory. Samples outside the plausible terrain
+elevation range are treated as invalid (BIG ImageServer can return +/-1.13e38
+sentinels even when GeoTIFF NoData metadata is absent). Uncovered/invalid
+samples remain NaN and must never be bridged when calculating gain.
 """
 from __future__ import annotations
 
@@ -11,10 +11,14 @@ from pathlib import Path
 import numpy as np
 import rasterio
 
+# Broad safety bounds for Indonesian terrain elevations, in metres.
+MIN_VALID_ELEVATION_M = -500.0
+MAX_VALID_ELEVATION_M = 9000.0
+
 
 def sample_tiles(coords: list[tuple[float, float]],
                  raster_paths: list[Path]) -> tuple[np.ndarray, list[str | None]]:
-    """Sample (longitude, latitude) coordinates from a set of GeoTIFF tiles."""
+    """Sample (longitude, latitude) coordinates from DEMNAS GeoTIFF tiles."""
     paths = sorted((Path(p) for p in raster_paths), key=lambda p: p.name)
     if not paths:
         raise ValueError("No DEMNAS GeoTIFF tiles were supplied")
@@ -42,8 +46,14 @@ def sample_tiles(coords: list[tuple[float, float]],
             if ds.nodata is not None:
                 sampled[np.isclose(sampled, ds.nodata, equal_nan=True)] = np.nan
 
-            for i, value in zip(pending, sampled):
-                if np.isfinite(value):
+            # Reject non-finite values and common finite NoData sentinels.
+            valid = (
+                np.isfinite(sampled)
+                & (sampled >= MIN_VALID_ELEVATION_M)
+                & (sampled <= MAX_VALID_ELEVATION_M)
+            )
+            for i, value, is_valid in zip(pending, sampled, valid):
+                if is_valid:
                     values[i] = value
                     sources[i] = path.name
 
