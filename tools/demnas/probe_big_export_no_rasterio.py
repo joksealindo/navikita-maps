@@ -87,7 +87,9 @@ def check_tiff(path):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--gpx", required=True)
-    parser.add_argument("--output", default="demnas-gpx-export.tif")
+    parser.add_argument("--output", default="demnas-gpx-overview-export.tif")
+    parser.add_argument("--category", type=int, choices=(1, 2), default=2,
+                        help="BIG raster category: 1=Primary, 2=Overview (default: 2)")
     args = parser.parse_args()
 
     xmin, ymin, xmax, ymax = track_bounds(args.gpx)
@@ -96,9 +98,10 @@ def main():
         "spatialReference": {"wkid": 4326},
     }
 
-    print("1/3 Mencari raster DEMNAS Primary di katalog BIG...")
+    category_name = "Primary" if args.category == 1 else "Overview"
+    print("1/3 Mencari raster DEMNAS %s di katalog BIG..." % category_name)
     catalog = request_json(SERVICE + "/query", {
-        "where": "Category=1",
+        "where": "Category=%s" % args.category,
         "geometry": json.dumps(geometry, separators=(",", ":")),
         "geometryType": "esriGeometryEnvelope",
         "spatialRel": "esriSpatialRelIntersects",
@@ -112,7 +115,7 @@ def main():
     features = catalog.get("features", [])
     if not features:
         raise RuntimeError(
-            "Katalog BIG tidak mengembalikan raster Category=1 untuk area GPX."
+            "Katalog BIG tidak mengembalikan raster Category=%s untuk area GPX." % args.category
         )
 
     ids = []
@@ -159,6 +162,8 @@ def main():
 
     report = {
         "result": "downloaded_tiff_header_valid",
+        "requested_category": args.category,
+        "requested_category_name": category_name,
         "note": (
             "Header TIFF valid. Pixel elevation, NoData, CRS, dan hasil gain "
             "belum divalidasi karena script ini sengaja tanpa Rasterio/GDAL."
