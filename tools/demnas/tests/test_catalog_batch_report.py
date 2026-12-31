@@ -40,7 +40,7 @@ class CatalogBatchReportTests(unittest.TestCase):
         report = build_report(self.root)
         self.assertEqual(report["route_count"], 1)
         self.assertEqual(report["calculated_count"], 0)
-        self.assertEqual(report["awaiting_tiles_count"], 1)
+        self.assertEqual(report["awaiting_source_count"], 1)
         self.assertFalse(report["routes"][0]["production_approved"])
         self.assertFalse(report["catalog_modified"])
 
