@@ -1,0 +1,58 @@
+name: DEMNAS development tests
+
+on:
+  push:
+    branches:
+      - feature/demnas-elevation-processor
+    paths:
+      - "tools/demnas/**"
+      - ".github/workflows/demnas-tools.yml"
+  pull_request:
+    paths:
+      - "tools/demnas/**"
+      - ".github/workflows/demnas-tools.yml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install test dependencies
+        run: python -m pip install --upgrade pip numpy tifffile certifi rasterio pyproj
+      - name: Run DEMNAS unit tests
+        working-directory: tools/demnas
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+  catalog-overview-batch:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout catalog
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install DEMNAS processor dependencies
+        run: python -m pip install --upgrade pip numpy tifffile certifi rasterio pyproj
+      - name: Process all available catalog GPX routes with BIG Overview
+        working-directory: tools/demnas
+        run: |
+          python catalog_batch_report.py \
+            --catalog-root ../.. \
+            --use-big-overview \
+            --cache-dir .demnas-cache \
+            --output demnas-batch-report.json
+      - name: Upload elevation batch report
+        uses: actions/upload-artifact@v4
+        with:
+          name: navikita-demnas-overview-batch-report
+          path: tools/demnas/demnas-batch-report.json
+          if-no-files-found: error
+          retention-days: 30
