@@ -9,6 +9,9 @@ from __future__ import print_function
 import argparse
 import json
 import math
+import ssl
+
+import certifi
 import os
 import struct
 import sys
@@ -45,13 +48,15 @@ def request_json(url, params):
     req = urllib.request.Request(
         url + "?" + query, headers={"User-Agent": USER_AGENT}
     )
-    with urllib.request.urlopen(req, timeout=90) as response:
+    context = ssl.create_default_context(cafile=certifi.where())
+    with urllib.request.urlopen(req, timeout=90, context=context) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
 def download(url, output_path):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=180) as response:
+    context = ssl.create_default_context(cafile=certifi.where())
+    with urllib.request.urlopen(req, timeout=180, context=context) as response:
         data = response.read()
     with open(output_path, "wb") as target:
         target.write(data)
