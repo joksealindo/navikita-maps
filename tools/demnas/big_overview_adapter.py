@@ -10,6 +10,7 @@ from __future__ import print_function
 
 import argparse
 import hashlib
+import shutil
 import json
 import math
 import os
@@ -153,15 +154,49 @@ def inspect_export(path):
         }
 
 
-def export_for_gpx(gpx_path, output_path):
-    bbox, track_points = read_gpx_bounds(gpx_path)
-    items = query_overview_items(bbox)
-    size, width, height = export_locked_overview(bbox, items, output_path)
-    raster = inspect_export(output_path)
+def _sha256_file(path):
     digest = hashlib.sha256()
-    with open(output_path, "rb") as stream:
+    with open(path, "rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
+    return digest.hexdigest()
+
+
+def export_for_gpx(gpx_path, output_path, cache_dir=None):
+    bbox, track_points = read_gpx_bounds(gpx_path)
+    items = query_overview_items(bbox)
+    # Cache is scoped to exact bounds and locked BIG catalog IDs.
+    fingerprint = {
+        "service": SERVICE, "category": 2,
+        "bbox_wgs84": [round(v, 10) for v in bbox],
+        "locked_objectids": sorted(int(item["OBJECTID"]) for item in items),
+    }
+    cache_key = hashlib.sha256(
+        json.dumps(fingerprint, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    cache_hit = False
+    if cache_dir:
+        os.makedirs(cache_dir, exist_ok=True)
+        cached_path = os.path.join(cache_dir, cache_key + ".tif")
+        if os.path.isfile(cached_path):
+            try:
+                inspect_export(cached_path)
+                shutil.copyfile(cached_path, output_path)
+                cache_hit = True
+            except Exception:
+                try:
+                    os.remove(cached_path)
+                except OSError:
+                    pass
+        if not cache_hit:
+            export_locked_overview(bbox, items, output_path)
+            inspect_export(output_path)
+            shutil.copyfile(output_path, cached_path)
+    else:
+        export_locked_overview(bbox, items, output_path)
+    raster = inspect_export(output_path)
+    size = os.path.getsize(output_path)
+    width, height = raster["shape_rows_cols"][1], raster["shape_rows_cols"][0]
     return {
         "status": "diagnostic_only",
         "production_approved": False,
@@ -174,8 +209,11 @@ def export_for_gpx(gpx_path, output_path):
         "catalog_items": items,
         "export": os.path.abspath(output_path),
         "export_size_bytes": size,
-        "export_dimensions_requested": [width, height],
-        "sha256": digest.hexdigest(),
+        "export_dimensions": [width, height],
+        "sha256": _sha256_file(output_path),
+        "cache_enabled": bool(cache_dir),
+        "cache_hit": cache_hit,
+        "cache_key": cache_key,
         "raster_inspection": raster,
         "decision_note": (
             "BIG Overview export is automated and structurally validated. "
@@ -184,13 +222,13 @@ def export_for_gpx(gpx_path, output_path):
         ),
     }
 
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--gpx", required=True)
     parser.add_argument("--output", default="demnas-overview-auto.tif")
+    parser.add_argument("--cache-dir", default=".demnas-cache")
     args = parser.parse_args()
-    print(json.dumps(export_for_gpx(args.gpx, args.output), indent=2))
+    print(json.dumps(export_for_gpx(args.gpx, args.output, args.cache_dir), indent=2))
 
 
 if __name__ == "__main__":
