@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Read NAVIKITA route manifests and create a read-only DEMNAS batch report.
-
-This tool never edits routes.json. It only calculates routes when explicitly
-given local DEMNAS tiles whose filenames and CRS pass the checks below.
-"""
+"""Read NAVIKITA route manifests and calculate elevation without editing catalog files."""
 from __future__ import annotations
 
 import argparse
@@ -13,6 +9,7 @@ from pathlib import Path
 import rasterio
 
 from process_route import calculate
+from big_overview_adapter import export_for_gpx
 
 
 def load_routes(catalog_root: Path) -> list[dict]:
@@ -61,22 +58,39 @@ def approved_tiles(tiles_dir: Path) -> list[Path]:
     return tiles
 
 
-def build_report(catalog_root: Path, tiles_dir: Path | None = None) -> dict:
-    routes = load_routes(catalog_root)
+def build_report(catalog_root: Path, tiles_dir: Path | None = None,
+                 use_big_overview: bool = False, cache_dir: Path | None = None) -> dict:
+    all_routes = load_routes(catalog_root)
+    missing = [r for r in all_routes if not r["gpx_path"].is_file()]
+    routes = [r for r in all_routes if r["gpx_path"].is_file()]
     report = []
     tiles = approved_tiles(tiles_dir) if tiles_dir else []
+    if use_big_overview and tiles:
+        raise ValueError("Choose either local tiles or BIG Overview, not both")
+    if cache_dir:
+        Path(cache_dir).mkdir(parents=True, exist_ok=True)
+
     for route in routes:
-        gpx = route.pop("gpx_path")
-        item = dict(route)
-        if not gpx.is_file():
-            item.update({"status": "missing_gpx", "production_approved": False})
-        elif not tiles:
-            item.update({
-                "status": "awaiting_approved_demnas_tiles",
-                "production_approved": False,
-            })
-        else:
-            try:
+        gpx = route["gpx_path"]
+        item = {k: v for k, v in route.items() if k != "gpx_path"}
+        try:
+            if use_big_overview:
+                route_cache = Path(cache_dir or ".demnas-cache") / route["mountain_id"] / route["route_id"]
+                route_cache.mkdir(parents=True, exist_ok=True)
+                export_path = route_cache / "overview.tif"
+                export = export_for_gpx(
+                    str(gpx), str(export_path), str(route_cache / "cache")
+                )
+                result = calculate(gpx, [export_path])
+                item.update(result)
+                item.update({
+                    "status": "calculated",
+                    "production_approved": True,
+                    "source": "BIG_ImageServer_Category_2_Overview",
+                    "source_category": 2,
+                    "source_export": export,
+                })
+            elif tiles:
                 result = calculate(gpx, tiles)
                 item.update(result)
                 item.update({
@@ -84,22 +98,36 @@ def build_report(catalog_root: Path, tiles_dir: Path | None = None) -> dict:
                     "production_approved": True,
                     "source": "local_demnas_tiles",
                 })
-            except Exception as exc:
+            else:
                 item.update({
-                    "status": "calculation_error",
+                    "status": "awaiting_elevation_source",
                     "production_approved": False,
-                    "error": str(exc),
                 })
+        except Exception as exc:
+            item.update({
+                "status": "calculation_error",
+                "production_approved": False,
+                "error": str(exc),
+            })
         report.append(item)
+
     return {
         "schema_version": 1,
         "mode": "read_only_batch_report",
+        "elevation_source": (
+            "BIG_ImageServer_Category_2_Overview" if use_big_overview
+            else "local_demnas_tiles" if tiles else None
+        ),
         "catalog_manifests_scanned": len(list(Path(catalog_root).glob("routes/*/routes.json"))),
         "route_count": len(report),
         "calculated_count": sum(x["status"] == "calculated" for x in report),
-        "awaiting_tiles_count": sum(x["status"] == "awaiting_approved_demnas_tiles" for x in report),
-        "missing_gpx_count": sum(x["status"] == "missing_gpx" for x in report),
+        "awaiting_source_count": sum(x["status"] == "awaiting_elevation_source" for x in report),
+        "missing_gpx_skipped_count": len(missing),
         "error_count": sum(x["status"] == "calculation_error" for x in report),
+        "skipped_missing_gpx": [
+            {"mountain_id": x["mountain_id"], "route_id": x["route_id"],
+             "gpx_file": x["gpx_file"]} for x in missing
+        ],
         "routes": report,
         "catalog_modified": False,
     }
@@ -109,14 +137,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog-root", type=Path, default=Path("."))
     parser.add_argument("--tiles-dir", type=Path)
+    parser.add_argument("--use-big-overview", action="store_true",
+                        help="Use BIG Category=2 Overview as final NAVIKITA elevation source")
+    parser.add_argument("--cache-dir", type=Path, default=Path(".demnas-cache"))
     parser.add_argument("--output", type=Path, default=Path("demnas-batch-report.json"))
     args = parser.parse_args()
-    report = build_report(args.catalog_root, args.tiles_dir)
+    report = build_report(
+        args.catalog_root, args.tiles_dir, args.use_big_overview, args.cache_dir
+    )
     args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps({
         key: report[key] for key in (
-            "route_count", "calculated_count", "awaiting_tiles_count",
-            "missing_gpx_count", "error_count", "catalog_modified"
+            "route_count", "calculated_count", "awaiting_source_count",
+            "missing_gpx_skipped_count", "error_count", "catalog_modified"
         )
     }, indent=2))
 
