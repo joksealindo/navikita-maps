@@ -31,11 +31,13 @@ difference, not silently treated as identical to the local reference.
 Use the automatic BIG Overview source:
 
 ```bash
-python run_route_pipeline.py --gpx path/to/route.gpx --try-big-overview
+python catalog_batch_report.py --catalog-root ../.. --use-big-overview --cache-dir .demnas-cache --output demnas-batch-report.json
 ```
 
-The export is cached in `.demnas-cache` by default, so an identical request
-can reuse its cached raster. Local DEMNAS GeoTIFF tiles can still be supplied
-with `--tiles-dir`.
+For the full catalog, this processes only entries whose GPX files exist and
+records missing GPX entries as skipped. The current NAVIKITA catalog has 37
+available GPX routes; the two unavailable Slamet routes are skipped. Each route
+export is cached, and the batch report does not modify any `routes.json` file.
+Local DEMNAS GeoTIFF tiles can still be supplied with `--tiles-dir`.
 
 Dependencies: `numpy`, `tifffile`, `certifi`, `rasterio`, and `pyproj`.
